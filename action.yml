@@ -1,5 +1,5 @@
 name: 'Android Toolchain Compiler'
-description: 'Builds lean Android Debug APK with automated Gradle caching, memory caps, and single-ABI optimization'
+description: 'Builds lean Android APKs with Gradle & ccache caching, memory caps, and single-ABI optimization'
 inputs:
   android-path:
     description: 'Path containing gradlew or build.gradle (e.g. "." or "android")'
@@ -25,6 +25,10 @@ inputs:
     description: 'Target ABI for React Native/Expo builds'
     required: false
     default: 'arm64-v8a'
+  enable-ccache:
+    description: 'Cache native C++/NDK compilation across clean prebuilds with ccache'
+    required: false
+    default: 'true'
 
 runs:
   using: 'composite'
@@ -42,6 +46,24 @@ runs:
       with:
         cache-read-only: false
 
+    # Native C++/CMake cache survives `expo prebuild --clean` on JS-only releases
+    - name: Setup ccache
+      if: ${{ inputs.enable-ccache == 'true' }}
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ runner.os }}-ccache-${{ inputs.target-abi }}-${{ inputs.gradle-task }}
+        max-size: 1G
+        append-timestamp: true
+
+    - name: Configure ccache environment
+      if: ${{ inputs.enable-ccache == 'true' }}
+      shell: bash
+      run: |
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_BASEDIR=${{ github.workspace }}" >> "$GITHUB_ENV"
+        echo "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime" >> "$GITHUB_ENV"
+
     - name: Inject Lean Gradle & NDK Optimizations
       if: ${{ inputs.optimize-gradle == 'true' }}
       shell: bash
@@ -57,7 +79,7 @@ runs:
           chmod +x "${{ inputs.android-path }}/gradlew"
         fi
 
-    - name: Compile Debug APK
+    - name: Compile APK
       shell: bash
       working-directory: ${{ inputs.android-path }}
       env:
@@ -69,3 +91,8 @@ runs:
         else
           gradle ${{ inputs.gradle-task }} --no-daemon
         fi
+
+    - name: Show ccache stats
+      if: ${{ inputs.enable-ccache == 'true' && always() }}
+      shell: bash
+      run: ccache --show-stats || true
